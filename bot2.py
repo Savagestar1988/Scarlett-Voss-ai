@@ -51,6 +51,12 @@ client = OpenAI(base_url="https://openrouter.ai/api/v1", api_key=OPENROUTER_API_
 HISTORY = {}
 MAX_HISTORY_MESSAGES = 12
 
+# Free teaser: non-paying users get this many real AI replies before the
+# paywall, matching the "free teaser" promised on the landing pages.
+# In-memory only; a restart resets counts (same as HISTORY/unlocks).
+FREE_TEASER_MESSAGES = int(os.environ.get("FREE_TEASER_MESSAGES", "1"))
+TEASER_USED = {}
+
 # Sexy pic set files (base64 JPEGs in the repo under pics/, since the
 # push tool only handles UTF-8 text — the bot decodes them at runtime).
 PICS_DIR = os.path.join(os.path.dirname(__file__), "pics")
@@ -58,6 +64,7 @@ PIC_FILES = [
     "pic1-showgirl-stage.b64",
     "pic2-red-dress.b64",
     "pic3-crop-top.b64",
+    "pic4-vanity.b64",
 ]
 
 
@@ -87,9 +94,10 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text(
             "Mmm... you want the full Scarlett Voss experience?\n\n"
             "Adults only (18+).\n"
+            "Your first message with me is free — just say hi and try me first.\n\n"
             "Unlimited chat: $19.99 CAD, one-time.\n"
             f"Pay here: {STRIPE_CHAT_LINK}\n"
-            "Sexy pic set (3 photos): $9.99 CAD, one-time.\n"
+            "Sexy pic set (4 photos): $9.99 CAD, one-time.\n"
             f"Pay here: {STRIPE_PICS_LINK}\n"
             "Custom roleplay tier: $29.99 CAD, one-time.\n"
             f"Pay here: {STRIPE_ROLEPLAY_LINK}\n"
@@ -132,6 +140,7 @@ async def lock(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
     ALLOWED_USERS.discard(target)
     HISTORY.pop(target, None)
+    TEASER_USED.pop(target, None)
     await update.message.reply_text(f"Locked {target}. They only get the teaser now.")
 
 
@@ -198,7 +207,7 @@ async def lockroleplay(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def pics(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user_id = update.effective_user.id
     if not has_pic_set(user_id):
-        await update.message.reply_text(f"The sexy pic set (3 photos) is $9.99 CAD, one-time. Pay here: {STRIPE_PICS_LINK} — then send my owner your Telegram ID (use /myid) and she'll unlock it for you.")
+        await update.message.reply_text(f"The sexy pic set (4 photos) is $9.99 CAD, one-time. Pay here: {STRIPE_PICS_LINK} — then send my owner your Telegram ID (use /myid) and she'll unlock it for you.")
         return
     sent = 0
     for fname in PIC_FILES:
@@ -255,8 +264,8 @@ def ask_scarlett(user_id: int, text: str) -> str:
 
 async def chat(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user_id = update.effective_user.id
-    if not is_allowed(user_id):
-        await update.message.reply_text(f"You haven't unlocked me yet. Unlimited chat is $19.99 CAD, one-time: {STRIPE_CHAT_LINK} — Pic set (3 photos) is $9.99 CAD, one-time: {STRIPE_PICS_LINK} — Custom roleplay tier is $29.99 CAD, one-time: {STRIPE_ROLEPLAY_LINK} — After you pay, send my owner your Telegram ID (use /myid) and she'll unlock you.")
+    if not is_allowed(user_id) and TEASER_USED.get(user_id, 0) >= FREE_TEASER_MESSAGES:
+        await update.message.reply_text(f"You haven't unlocked me yet. Unlimited chat is $19.99 CAD, one-time: {STRIPE_CHAT_LINK} — Pic set (4 photos) is $9.99 CAD, one-time: {STRIPE_PICS_LINK} — Custom roleplay tier is $29.99 CAD, one-time: {STRIPE_ROLEPLAY_LINK} — After you pay, send my owner your Telegram ID (use /myid) and she'll unlock you.")
         return
     text = update.message.text or ""
     if client is None:
@@ -271,6 +280,10 @@ async def chat(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
     if reply:
         await send_long(update.message, reply)
+        if not is_allowed(user_id):
+            TEASER_USED[user_id] = TEASER_USED.get(user_id, 0) + 1
+            if TEASER_USED[user_id] >= FREE_TEASER_MESSAGES:
+                await update.message.reply_text(f"That was your last free teaser message. Unlimited chat is $19.99 CAD, one-time: {STRIPE_CHAT_LINK} — after you pay, send my owner your Telegram ID (use /myid) and she'll unlock you.")
 
 
 async def post_init(app):
